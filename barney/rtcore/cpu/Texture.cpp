@@ -74,9 +74,21 @@ namespace BARNEY_NS {
         out.idx1 = i1;
     
       } return;
-      case rtc::BORDER:
+      case rtc::BORDER: {
+        // Texels outside of the texture get the index -1, which getTexel()
+        // turns into the border color: the edge blends into it as on CUDA.
         out = {};
-        printf("border\n"); return;
+        tc = tc * (float)N - .5f;
+        float fc = floorf(tc);
+        out.f = tc - fc;
+        if (!(fc >= -1.f && fc <= (float)N)) {
+          out.idx0 = out.idx1 = -1;
+        } else {
+          int ic = int(fc);
+          out.idx0 = (ic >= 0 && ic < N) ? ic : -1;
+          out.idx1 = (ic+1 >= 0 && ic+1 < N) ? ic+1 : -1;
+        }
+      } return;
       case rtc::CLAMP: {
         // NOT NORMALIZED:
         tc = tc * N;
