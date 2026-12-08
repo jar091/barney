@@ -170,13 +170,22 @@ namespace BARNEY_NS {
         // ray from optix: this is an IS prog so this is _object_ space
         vec3f ray_org  = ti.getObjectRayOrigin();
         vec3f ray_dir  = ti.getObjectRayDirection();
+        // The intersector of the rounded cone wants a unit direction, but
+        // the object space direction of an instance with a scale is not
+        // one: an unnormalized direction made the capsules of scaled
+        // instances look like their boxes. Everything below is in the
+        // distance along the unit direction, t_obj = t * len_dir, and
+        // the hit distance goes back to the parameter of the ray.
         float len_dir = length(ray_dir);
+        if (!(len_dir > 0.f)) return;
+        ray_dir = ray_dir * (1.f / len_dir);
+        const float tMax = ray.tMax * len_dir;
         vec3f objectN;
 
         // set up move-your-origin trick: compute bbox, perform ray-box
         // test, and use the box enter distance as move-your-origin
         // distance
-        float t0 = 0.f, t1 = ray.tMax;
+        float t0 = 0.f, t1 = tMax;
         box3f bb = getBounds(v0,v1);
         if (!boxTest(ray_org,ray_dir,
                      t0,t1,
@@ -192,7 +201,7 @@ namespace BARNEY_NS {
 
         // move the origin forward
         ray_org = ray_org + t_move * ray_dir;
-        float hit_t = ray.tMax - t_move;
+        float hit_t = tMax - t_move;
 
 
         if (!intersectRoundedCone(v0,v1,
@@ -200,7 +209,7 @@ namespace BARNEY_NS {
                                   hit_t,objectN))
           // no intersection, ignore
           return;
-        if (hit_t < 0.f || hit_t > ray.tMax-t_move)
+        if (hit_t < 0.f || hit_t > tMax-t_move)
           // intersection not in valid ray interval, ignore
           return;
 
@@ -209,8 +218,9 @@ namespace BARNEY_NS {
         // distance, so is the valid position
         vec3f objectP = ray_org + hit_t * ray_dir;
 
-        // this is the hit distance relative to the _original_ origin
-        hit_t += t_move;
+        // this is the hit distance relative to the _original_ origin, as
+        // a parameter of the ray
+        hit_t = (hit_t + t_move) / len_dir;
 
         // compute an interpolation weight for the anari-style attribute
         // interpolation

@@ -134,6 +134,28 @@ namespace BARNEY_NS {
             return;
           }
         }
+        if (ray.isShadowRay && ray.passTransmissive
+            && material.mayTransmit()) {
+          // a refracting surface lets the shadow ray through with its
+          // transmittance, and the absorption of the volume behind it
+          // if the ray comes from there (see PathState::mediumSigma)
+          const PackedBSDF bsdf
+            = material.createBSDF(hitData,world.samplers,dbg);
+          const vec3f dir = normalize((vec3f)ray.dir);
+          vec3f T;
+          if (bsdf.shadowTransmittance(dir,ray.isInMedium,T)) {
+            if (ray.isInMedium) {
+              const vec3f sigma = bsdf.mediumSigma();
+              const float dist = depth * length((vec3f)ray.dir);
+              T = T * vec3f(expf(-sigma.x*dist),
+                            expf(-sigma.y*dist),
+                            expf(-sigma.z*dist));
+            }
+            ray.P = ray.P * T;
+            ti.ignoreIntersection();
+            return;
+          }
+        }
         material.setHit(ray,hitData,world.samplers,dbg);
       }
 #endif

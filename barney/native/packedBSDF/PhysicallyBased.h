@@ -37,6 +37,10 @@ namespace BARNEY_NS {
         float iridescence;
         float iridescenceIor;
         float iridescenceThickness;
+        // thin-walled diffuse transmission (barney extension, like
+        // KHR_materials_diffuse_transmission with the base color): the
+        // part of the diffuse light which goes through the surface
+        float diffuseTransmission;
       };
 
       namespace physicallybased {
@@ -155,11 +159,14 @@ namespace BARNEY_NS {
 
         computeTransmissionFilter(const PhysicallyBasedShadingState *state)
         {
+          // The attenuation of the volume behind a refracting surface
+          // (thickness > 0) is applied along the path through it, with
+          // the length of the path (see PathState::mediumSigma): not here.
           const float transmission =
             fmaxf(0.0f, (1.0f - state->metallic) * state->transmission);
           return vec3f(
                    state->baseColor.x, state->baseColor.y, state->baseColor.z)
-            * transmission * computeVolumeTransmission(state);
+            * transmission;
         }
 
         // Smith Lambda for GGX (common subterm of G1 / G2).
@@ -449,7 +456,8 @@ namespace BARNEY_NS {
           const vec3f diffuseColor =
             mix(rtc::load(state->baseColor), vec3f(0.0f), state->metallic);
           const vec3f diffuseBRDF = (vec3f(1.0f) - Fdiff) * ONE_OVER_PI * diffuseColor
-            * state->occlusion * (1.0f - state->transmission);
+            * state->occlusion * (1.0f - state->transmission)
+            * (1.0f - saturate(state->diffuseTransmission));
 
           vec3f base = diffuseBRDF + specularBRDF;
 
@@ -498,6 +506,43 @@ namespace BARNEY_NS {
           return base;
         }
 
+        // Diffuse transmission (thin-walled, no change of medium): the BTDF
+        // for a direction L on the other side of the surface than V, without
+        // cosine; zero on the side of V.
+        inline __rtc_device vec3f
+        pbrEvalTranslucent(const PhysicallyBasedShadingState *state,
+                           float eta,
+                           const vec3f &N,
+                           const vec3f &V,
+                           const vec3f &L)
+        {
+          const float dt = saturate(state->diffuseTransmission);
+          if (!(dt > 0.0f) || !(dot(N, L) < 0.0f))
+            return vec3f(0.0f);
+          const float NdotV = fmaxf(dot(N, V), 1e-6f);
+          const vec3f F0 = computeF0(state, eta);
+          const vec3f F90 = computeF90(state);
+          const vec3f Fdiff = evalFresnelWithIridescence(state, F0, F90, NdotV);
+          const vec3f diffuseColor =
+            mix(rtc::load(state->baseColor), vec3f(0.0f), state->metallic);
+          return (vec3f(1.0f) - Fdiff) * ONE_OVER_PI * diffuseColor
+            * state->occlusion * (1.0f - state->transmission) * dt;
+        }
+
+        // The probability with which the diffuse lobe of scatter() goes
+        // through the surface: the transmitted part of its selection weight
+        // (which also has the sheen).
+        inline __rtc_device float
+        pbrTranslucentPick(const PhysicallyBasedShadingState *state,
+                           float diffuseEnergyLuminance,
+                           float diffSelW)
+        {
+          const float dt = saturate(state->diffuseTransmission);
+          if (!(dt > 0.0f) || !(diffSelW > 0.0f))
+            return 0.0f;
+          return saturate(dt * diffuseEnergyLuminance / diffSelW);
+        }
+
         // BSDF sampling pdf (solid angle) for the reflection side — the
         // closed-form density of the scatter() sampling strategy. Through-surface
         // directions return 0 (NEE's shadeSurface early-outs at NdotL<=0, so they
@@ -512,7 +557,8 @@ namespace BARNEY_NS {
         {
           const float NdotV = dot(N, V);
           const float NdotL = dot(N, L);
-          if (!(NdotV > 0.0f) || !(NdotL > 0.0f))
+          const bool translucent = state->diffuseTransmission > 0.0f;
+          if (!(NdotV > 0.0f) || !(NdotL > 0.0f || (translucent && NdotL < 0.0f)))
             return 0.0f;
 
           const vec3f F0 = computeF0(state, eta);
@@ -532,22 +578,36 @@ namespace BARNEY_NS {
           // scatter().
           const float sheenSelW =
             fmaxf(luminance(rtc::load(state->sheenColor)), 0.0f);
-          const float diffSelW =
+          const float diffuseEnergyLum =
             fmaxf(luminance(max(vec3f(1.0f) - Fv, vec3f(0.0f))
                             * rtc::load(state->baseColor)
                             * (1.0f - state->metallic)
                             * (1.0f - state->transmission)
                             * state->occlusion),
-                  0.0f)
-            + sheenSelW;
+                  0.0f);
+          const float diffSelW = diffuseEnergyLum + sheenSelW;
           const float baseSel = specSelW + diffSelW;
+          const float pTrans =
+            pbrTranslucentPick(state, diffuseEnergyLum, diffSelW);
+
+          if (NdotL < 0.0f) {
+            // through the surface: the transmitted part of the diffuse lobe
+            if (!(baseSel > 0.0f))
+              return 0.0f;
+            const float NcDotV0 = fmaxf(dot(Nc, V), 0.0f);
+            const float FcV0 = CLEARCOAT_F0
+              + (1.0f - CLEARCOAT_F0) * pow5(1.0f - NcDotV0);
+            const float ccProb0 = saturate(state->clearcoat * FcV0);
+            return (1.0f - ccProb0) * (diffSelW / baseSel) * pTrans
+              * (-NdotL) * ONE_OVER_PI;
+          }
 
           float pdf = 0.0f;
           if (baseSel > 0.0f) {
             const float pSpec = specSelW / baseSel;
             const float pDiff = diffSelW / baseSel;
 
-            pdf += pDiff * NdotL * ONE_OVER_PI;
+            pdf += pDiff * (1.0f - pTrans) * NdotL * ONE_OVER_PI;
 
             const float alpha = fmaxf(pow2(state->roughness), 1e-4f);
             const float alpha2 = alpha * alpha;
@@ -631,6 +691,7 @@ namespace BARNEY_NS {
         half  iridescence;
         half  iridescenceIor;
         half  iridescenceThickness;
+        half  diffuseTransmission;
 
         inline __rtc_device PhysicallyBasedShadingState unpack() const
         {
@@ -664,6 +725,7 @@ namespace BARNEY_NS {
           st.iridescence = iridescence;
           st.iridescenceIor = iridescenceIor;
           st.iridescenceThickness = iridescenceThickness;
+          st.diffuseTransmission = diffuseTransmission;
           return st;
         }
 
@@ -690,6 +752,69 @@ namespace BARNEY_NS {
           iridescence = 0.0f;
           iridescenceIor = 1.3f;
           iridescenceThickness = 0.0f;
+          diffuseTransmission = 0.0f;
+        }
+
+        /*! whether light from the other side of the surface comes through
+          it (diffuse transmission): then lights behind it are sampled too */
+        inline __rtc_device bool isTranslucent() const
+        {
+          return (float)diffuseTransmission > 0.0f;
+        }
+
+        /*! absorption coefficients (per unit length) of the volume behind
+          a refracting surface (thickness > 0): KHR_materials_volume, the
+          light has attenuationColor after attenuationDistance in it;
+          zero without attenuation */
+        inline __rtc_device vec3f mediumSigma() const
+        {
+          const float d = attenuationDistance;
+          if (!((float)thickness > 0.0f && d > 0.0f && isfinite(d)))
+            return vec3f(0.0f);
+          const vec3f c = (vec3f)attenuationColor;
+          return vec3f(-logf(fminf(fmaxf(c.x, 1e-6f), 1.0f)),
+                       -logf(fminf(fmaxf(c.y, 1e-6f), 1.0f)),
+                       -logf(fminf(fmaxf(c.z, 1e-6f), 1.0f))) * (1.0f / d);
+        }
+
+        /*! The part of the light a shadow ray in direction 'dir' (unit)
+          carries through this surface, as if it went straight through
+          (no refraction, "transparent shadows"): the Fresnel
+          transmittance with the color of the transmission. The light
+          of a small light source (the sun) can't be found through a
+          refracting surface by paths, only by shadow rays: without it
+          the bottom of water is in its shadow. 'fromInside': the ray
+          starts in the volume behind the surface. Returns false for a
+          surface which transmits nothing (it blocks the ray). */
+        inline __rtc_device bool shadowTransmittance(const vec3f &dir,
+                                                     bool fromInside,
+                                                     vec3f &T) const
+        {
+          const PhysicallyBasedShadingState st = unpack();
+          const vec3f filter = physicallybased::computeTransmissionFilter(&st);
+          if (!(fmaxf(filter.x, fmaxf(filter.y, filter.z)) > 0.0f))
+            return false;
+          const vec3f N = normalize(rtc::load(st.normal));
+          const float cosI = fminf(fabsf(dot(N, dir)), 1.0f);
+          // a thin wall (thickness 0) bends nothing: no total reflection
+          const bool solid = st.thickness > 0.0f;
+          const float eta = (solid && fromInside) ? st.ior : (1.0f / st.ior);
+          const float sin2T = eta * eta * fmaxf(0.0f, 1.0f - cosI * cosI);
+          if (sin2T >= 1.0f) {
+            T = vec3f(0.0f);
+            return true;
+          }
+          // Fresnel with the angle on the side of the thinner medium, as
+          // the BSDF has it for both directions
+          const float cosT = sqrtf(1.0f - sin2T);
+          const float cosOutside = (eta > 1.0f) ? cosT : cosI;
+          const float etaOutside = 1.0f / st.ior;
+          const vec3f F0 = physicallybased::computeF0(&st, etaOutside);
+          const vec3f F90 = physicallybased::computeF90(&st);
+          const vec3f F = physicallybased::evalFresnelWithIridescence
+            (&st, F0, F90, cosOutside);
+          T = max(vec3f(1.0f) - F, vec3f(0.0f)) * filter;
+          return true;
         }
 
         // pdf of the scatter() sampling strategy for direction `wi` (solid
@@ -726,8 +851,20 @@ namespace BARNEY_NS {
           // NVisii convention, whose eval() is pi*BRDF without the cosine),
           // so return pi*BRDF here; returning BRDF*NdotL made all analytic
           // lights too dark by about a factor pi.
-          if (NdotL <= 0.0f)
-            return EvalRes(vec3f(0.0f), pdf);
+          if (NdotL <= 0.0f) {
+            // through the surface (diffuse transmission): the cosine of the
+            // renderer is the one of the geometric normal on the far side
+            const float NdotLt = -dot(N, wi);
+            if (!(NdotLt > 0.0f) || !(st.diffuseTransmission > 0.0f))
+              return EvalRes(vec3f(0.0f), pdf);
+            const vec3f Ngf = (dot(dg.Ng, dg.wo) < 0.0f) ? -dg.Ng : dg.Ng;
+            const float cosNgT = -dot(Ngf, wi);
+            if (cosNgT <= 1e-6f)
+              return EvalRes(vec3f(0.0f), pdf);
+            const vec3f bt =
+              physicallybased::pbrEvalTranslucent(&st, eta, N, V, wi);
+            return EvalRes(bt * (ONE_PI * NdotLt / cosNgT), pdf);
+          }
           // That cosine is the one of the geometric normal, but the
           // light a surface receives depends on its shading normal 'N'
           // (normal maps, smooth shading): a normal-mapped facet turned
@@ -890,8 +1027,36 @@ namespace BARNEY_NS {
           }
           const float pSpec = specSelW / baseSel;
 
-          // Diffuse lobe: cosine-weighted around the shading normal.
+          // Diffuse lobe: cosine-weighted around the shading normal, and with
+          // diffuse transmission partly around -N (thin-walled: the ray goes
+          // through the surface without a change of medium).
           if (random() >= pSpec) {
+            const float pTrans = physicallybased::pbrTranslucentPick(
+              &st, fmaxf(luminance(diffuseEnergy), 0.0f), diffSelW);
+            if (pTrans > 0.0f && random() < pTrans) {
+              const vec2f s(random(), random());
+              const vec3f localDir = cosineSampleHemisphere(s);
+              const vec3f Lworld =
+                -normalize(owl::common::xfmVector(toWorld, localDir));
+              const vec3f Ngf = (dot(dg.Ng, V) < 0.0f) ? -dg.Ng : dg.Ng;
+              const float cosNgT = -dot(Ngf, Lworld);
+              if (cosNgT <= 1e-6f) {
+                scatter.type = ScatterResult::NONE;
+                return;
+              }
+              scatter.dir = Lworld;
+              // the renderer weighs 'f_r' with the cosine of the geometric
+              // normal: swap it for the one of the shading normal
+              scatter.f_r
+                = physicallybased::pbrEvalTranslucent(&st, eta, N, V, Lworld)
+                * (localDir.z / cosNgT);
+              scatter.pdf
+                = physicallybased::pbrBsdfPdf(&st, eta, N, Nc, V, Lworld);
+              scatter.type = ScatterResult::DIFFUSE;
+              scatter.offsetDirection = -1.0f;
+              scatter.changedMedium = false;
+              return;
+            }
             const vec2f s(random(), random());
             const vec3f localDir = cosineSampleHemisphere(s);
             const vec3f Lworld =

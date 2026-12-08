@@ -230,6 +230,8 @@ namespace BARNEY_NS {
       MaterialParameter<float> m_sheenRoughness;
       MaterialParameter<float> m_iridescence;
       MaterialParameter<float> m_iridescenceThickness;
+      // barney extension: thin-walled diffuse transmission (base color)
+      MaterialParameter<float> m_diffuseTransmission;
       // Sampler-only params (no scalar default that maps cleanly).
       MaterialParameter<math::float4> m_normal;
       MaterialParameter<math::float4> m_clearcoatNormal;

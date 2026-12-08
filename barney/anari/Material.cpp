@@ -203,6 +203,8 @@ namespace BARNEY_NS {
       m_iridescence   = getMaterialHelper(this, "iridescence",  0.f);
       m_iridescenceThickness = getMaterialHelper(this, "iridescenceThickness",
                                                  0.f);
+      m_diffuseTransmission = getMaterialHelper(this, "diffuseTransmission",
+                                                0.f);
       // Sampler-only: normal / clearcoatNormal (no scalar default).
       m_normal        = getMaterialHelper(this, "normal",
                                           math::float4(0, 0, 1, 1));
@@ -240,6 +242,7 @@ namespace BARNEY_NS {
       setBNMaterialHelper(m_bnMat, "sheenRoughness",m_sheenRoughness);
       setBNMaterialHelper(m_bnMat, "iridescence",  m_iridescence);
       setBNMaterialHelper(m_bnMat, "iridescenceThickness",m_iridescenceThickness);
+      setBNMaterialHelper(m_bnMat, "diffuseTransmission",m_diffuseTransmission);
       // normal / clearcoatNormal have no scalar form in barney (sampler or
       // attribute only); forwarding the uniform default would just produce
       // an ignored-member warning, so only set them when actually mapped.

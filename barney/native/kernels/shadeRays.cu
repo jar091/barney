@@ -506,6 +506,23 @@ namespace BARNEY_NS {
       const float EPS = 1e-4f;
 
       const bool  hadNoIntersection  = !ray.hadHit();
+      if (!ray.isShadowRay && ray.isInMedium) {
+        // absorption on the way through the volume behind a refracting
+        // surface (see PathState::mediumSigma); a ray which leaves it
+        // without hitting anything is absorbed completely
+        const vec3f sigma = state.mediumSigma;
+        if (reduce_max(sigma) > 0.f) {
+          const float dist
+            = hadNoIntersection
+            ? BARNEY_INF
+            : ray.tMax * length((vec3f)ray.dir);
+          state.throughput
+            = (vec3f)state.throughput
+            * vec3f(sigma.x > 0.f ? expf(-sigma.x*dist) : 1.f,
+                    sigma.y > 0.f ? expf(-sigma.y*dist) : 1.f,
+                    sigma.z > 0.f ? expf(-sigma.z*dist) : 1.f);
+        }
+      }
       const vec3f incomingThroughput = state.throughput;
 
       bool dbg = 0 && ray.dbg();
@@ -535,7 +552,10 @@ namespace BARNEY_NS {
 # if USE_MIS
             (float)state.misWeight *
 #endif
-            (vec3f)state.throughput;
+            (vec3f)state.throughput
+            // the transmittance of the refracting surfaces it went
+            // through (see Ray::passTransmissive)
+            * ray.P;
           if (dbg)
             printf("_shadow_ ray reaches light: tp %f %f %f misweight %f frag %f %f %f\n",
                    (float)state.throughput.x,
@@ -678,7 +698,11 @@ namespace BARNEY_NS {
 #endif
       if (dbg)
         printf("sampling lights with N %f %f %f\n",Ngff.x,Ngff.y,Ngff.z);
-      if (sampleLights(ls,world,renderer,dg.P,Ngff,random,
+      // A translucent surface (diffuse transmission) gets light from both
+      // sides: lights are sampled without the normal then.
+      const bool translucent = !isVolumeHit && bsdf.isTranslucent();
+      if (sampleLights(ls,world,renderer,dg.P,
+                       translucent ? vec3f(0.f) : Ngff,random,
 #if USE_MIS
                        lightNeedsMIS,
                        lightIsDirLight,
@@ -739,12 +763,26 @@ namespace BARNEY_NS {
                    tp_sr.y,
                    tp_sr.z);
           }
+          // a shadow ray to a light behind a translucent surface starts on
+          // its other side
+          const float shadowSide
+            = (translucent && dot(ls.direction,Ngff) < 0.f) ? -1.f : 1.f;
           makeShadowRay
             (shadowRay,shadowState,
              /* thrghhpt */tp_sr,
-             /* surface: */dg.P + offsetEpsilon*frontFacingSurfaceOffset,
+             /* surface: */dg.P + shadowSide*offsetEpsilon*frontFacingSurfaceOffset,
              /* to light */ls.direction,
              /* length   */ls.distance * (1.f-2.f*offsetEpsilon));
+          // Shadow rays to lights which paths can not hit themselves
+          // (the sun, quad lights: everything but the environment) go
+          // through refracting surfaces, with their transmittance (see
+          // Triangles' anyHit): without that the bottom of water is
+          // dark. Paths through the surface find the environment, its
+          // shadow rays stop there (it would count twice otherwise).
+          shadowRay.isInMedium = ray.isInMedium;
+#if USE_MIS
+          shadowRay.passTransmissive = !lightNeedsMIS;
+#endif
           shadowRay.rngSeed = ray.rngSeed;// + 1; random();
           ray.rngSeed.next(std::bit_cast<uint32_t>(ray.tMax));
           // Random rng(ray.rngSeed.next(hash(ti.getRTCInstanceIndex(),
@@ -933,8 +971,12 @@ namespace BARNEY_NS {
         = state.throughput * scatterFactor;
       if (dbg && scatterResult.changedMedium)
         printf("path DID change medium\n");
-      if (scatterResult.changedMedium)
+      if (scatterResult.changedMedium) {
         ray.isInMedium = !ray.isInMedium;
+        // the absorption of the volume the path enters
+        if (ray.isInMedium)
+          state.mediumSigma = bsdf.mediumSigma();
+      }
       
       if (dbg)
         printf("scatter dir %f %f %f tp %f %f %f\n",

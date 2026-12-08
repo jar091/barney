@@ -80,6 +80,22 @@ namespace BARNEY_NS {
           zero for non-emissive BSDF types. */
       inline __rtc_device
       vec3f getEmission(bool dbg=false) const;
+
+      /*! whether light comes through the surface (diffuse transmission):
+          lights on its other side have to be sampled too */
+      inline __rtc_device
+      bool isTranslucent() const;
+
+      /*! absorption coefficients of the volume behind a refracting
+          surface, zero for other surfaces (see PathState::mediumSigma) */
+      inline __rtc_device
+      vec3f mediumSigma() const;
+
+      /*! what a shadow ray carries through the surface, false if it
+          blocks it (see PhysicallyBased::shadowTransmittance) */
+      inline __rtc_device
+      bool shadowTransmittance(const vec3f &dir, bool fromInside,
+                               vec3f &T) const;
       
 #endif
     };
@@ -142,6 +158,30 @@ namespace BARNEY_NS {
         return data.lambertian.scatter(scatter,dg,random,dbg);
       if (type == TYPE_PhysicallyBased)
         return data.physicallyBased.scatter(scatter,dg,random,dbg);
+    }
+
+    inline __rtc_device
+    bool PackedBSDF::isTranslucent() const
+    {
+      return type == TYPE_PhysicallyBased
+        && data.physicallyBased.isTranslucent();
+    }
+
+    inline __rtc_device
+    vec3f PackedBSDF::mediumSigma() const
+    {
+      if (type == TYPE_PhysicallyBased)
+        return data.physicallyBased.mediumSigma();
+      return vec3f(0.f);
+    }
+
+    inline __rtc_device
+    bool PackedBSDF::shadowTransmittance(const vec3f &dir, bool fromInside,
+                                         vec3f &T) const
+    {
+      if (type == TYPE_PhysicallyBased)
+        return data.physicallyBased.shadowTransmittance(dir,fromInside,T);
+      return false;
     }
 
     inline __rtc_device

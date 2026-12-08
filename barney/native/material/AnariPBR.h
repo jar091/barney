@@ -52,6 +52,7 @@ namespace BARNEY_NS {
         PossiblyMappedParameter::DD iridescence;
         PossiblyMappedParameter::DD iridescenceIor;
         PossiblyMappedParameter::DD iridescenceThickness;
+        PossiblyMappedParameter::DD diffuseTransmission;
       };
       
       AnariPBR(LDGContext *context);
@@ -98,6 +99,9 @@ namespace BARNEY_NS {
       PossiblyMappedParameter iridescence         = 0.f;
       PossiblyMappedParameter iridescenceIor      = 1.3f;
       PossiblyMappedParameter iridescenceThickness = 0.f;
+      // thin-walled diffuse transmission with the base color (barney
+      // extension of physicallyBased, like KHR_materials_diffuse_transmission)
+      PossiblyMappedParameter diffuseTransmission = 0.f;
     };
       
 #if RTC_DEVICE_CODE
@@ -138,6 +142,8 @@ namespace BARNEY_NS {
         = this->iridescenceIor.eval(hitData,samplers,dbg);
       vec4f iridescenceThickness
         = this->iridescenceThickness.eval(hitData,samplers,dbg);
+      vec4f diffuseTransmission
+        = this->diffuseTransmission.eval(hitData,samplers,dbg);
 
       packedBSDF::PhysicallyBased bsdf;
       bsdf.setDefaults();
@@ -195,6 +201,7 @@ namespace BARNEY_NS {
       bsdf.iridescence = iridescence.x;
       bsdf.iridescenceIor = iridescenceIor.x;
       bsdf.iridescenceThickness = iridescenceThickness.x;
+      bsdf.diffuseTransmission = diffuseTransmission.x;
       
       return bsdf;
     }

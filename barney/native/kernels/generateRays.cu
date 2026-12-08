@@ -227,6 +227,7 @@ namespace BARNEY_NS {
       state.numGlossyBounces = 0;
       state.numTransmissionBounces = 0;
       state.emissionOnly = 0;
+      state.mediumSigma = vec3f(0.f);
 #if BARNEY_USE_MULTI_SCATTERING
       state.numVolumeBounces = 0;
 #endif

@@ -46,6 +46,16 @@ namespace BARNEY_NS {
                   const HitAttributes &hitData,
                   const Sampler::DD *samplers,
                   bool dbg=false) const;
+
+      /*! whether the material can let light through by refraction (a
+          physicallyBased material with transmission), cheap to test */
+      inline __rtc_device
+      bool mayTransmit() const
+      {
+        return type == TYPE_AnariPBR
+          && !(anariPBR.transmission.type == PossiblyMappedParameter::VALUE
+               && anariPBR.transmission.value.x <= 0.f);
+      }
 #endif      
       Type type;
       AlphaMode alphaMode = AlphaMode::Opaque;

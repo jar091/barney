@@ -28,6 +28,11 @@ namespace BARNEY_NS {
         it still collects emission (and environment light), but is
         neither lit nor scattered at its hit (same as cycles) */
       uint8_t  emissionOnly;
+      /*! absorption coefficients (per unit length) of the medium the
+        path is in (ray.isInMedium): set when it went through a
+        refracting surface with KHR_materials_volume style attenuation
+        into the medium, the path loses exp(-sigma*distance) in it */
+      vec3h    mediumSigma;
     };
 
     struct RayOnly {
@@ -89,6 +94,11 @@ namespace BARNEY_NS {
         uint16_t isShadowRay: 1;
         uint16_t crosshair  : 1;
         uint16_t _dbg       : 1;
+        /*! a shadow ray which goes through refracting surfaces (to a
+          light which paths can not find by themselves through them,
+          see Triangles' anyHit): their transmittance is multiplied
+          into 'P' */
+        uint16_t passTransmissive : 1;
       };
       inline __rtc_device bool dbg() const {
         return _dbg;
@@ -158,6 +168,11 @@ namespace BARNEY_NS {
     {
       ray.bsdfType = PackedBSDF::NONE;
       ray.isShadowRay = 1;
+      ray.isInMedium = 0;
+      ray.passTransmissive = 0;
+      // the transmittance of the surfaces it went through, see
+      // passTransmissive (a hit, which stops it, sets P)
+      ray.P = vec3f(1.f);
       // iw: issue #66: initialize the dbg and crosshair flags; they
       // can still be overwritten but shouldn't be left uninitialized.
       ray._dbg        = 0;

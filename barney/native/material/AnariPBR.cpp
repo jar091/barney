@@ -41,6 +41,7 @@ namespace BARNEY_NS {
       dd.anariPBR.iridescence  = iridescence.getDD(device);
       dd.anariPBR.iridescenceIor = iridescenceIor.getDD(device);
       dd.anariPBR.iridescenceThickness = iridescenceThickness.getDD(device);
+      dd.anariPBR.diffuseTransmission = diffuseTransmission.getDD(device);
 
       return dd;
     }
@@ -90,6 +91,8 @@ namespace BARNEY_NS {
         { iridescence.set(sampler); return true; }
       if (member == "iridescenceThickness")
         { iridescenceThickness.set(sampler); return true; }
+      if (member == "diffuseTransmission")
+        { diffuseTransmission.set(sampler); return true; }
       // "emissive" is the ANARI spec name; accept it as the emission map.
       if (member == "emissive" || member == "emission")
         { emission.set(sampler); return true; }
@@ -143,6 +146,8 @@ namespace BARNEY_NS {
         { iridescenceIor.set(value); return true; }
       if (member == "iridescenceThickness")
         { iridescenceThickness.set(value); return true; }
+      if (member == "diffuseTransmission")
+        { diffuseTransmission.set(value); return true; }
       // "emissive" is the ANARI spec name; accept it as the emission map.
       if (member == "emissive" || member == "emission")
         { emission.set(value); return true; }
@@ -182,6 +187,8 @@ namespace BARNEY_NS {
         { iridescenceIor.set(value); return true; }
       if (member == "iridescenceThickness")
         { iridescenceThickness.set(value); return true; }
+      if (member == "diffuseTransmission")
+        { diffuseTransmission.set(value); return true; }
       if (member == "occlusion")
         { occlusion.set(value); return true; }
       
