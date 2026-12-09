@@ -796,18 +796,17 @@ namespace BARNEY_NS {
             return false;
           const vec3f N = normalize(rtc::load(st.normal));
           const float cosI = fminf(fabsf(dot(N, dir)), 1.0f);
-          // a thin wall (thickness 0) bends nothing: no total reflection
-          const bool solid = st.thickness > 0.0f;
-          const float eta = (solid && fromInside) ? st.ior : (1.0f / st.ior);
-          const float sin2T = eta * eta * fmaxf(0.0f, 1.0f - cosI * cosI);
-          if (sin2T >= 1.0f) {
-            T = vec3f(0.0f);
-            return true;
-          }
-          // Fresnel with the angle on the side of the thinner medium, as
-          // the BSDF has it for both directions
-          const float cosT = sqrtf(1.0f - sin2T);
-          const float cosOutside = (eta > 1.0f) ? cosT : cosI;
+          // The shadow ray goes straight to its light, which is outside
+          // the volume: its direction is the one in which the light
+          // arrives outside the surface, also when the ray starts inside
+          // (the light bends at the surface, the straight ray does not).
+          // The Fresnel term therefore takes the angle of the ray as the
+          // one on the outer side, and there is no total reflection.
+          // (Taking the ray as the direction inside made the sun below
+          // 41 degrees of elevation totally reflected for the bottom of
+          // water with IOR 1.33: the sea floor got no sunlight.)
+          (void)fromInside;
+          const float cosOutside = cosI;
           const float etaOutside = 1.0f / st.ior;
           const vec3f F0 = physicallybased::computeF0(&st, etaOutside);
           const vec3f F90 = physicallybased::computeF90(&st);
