@@ -14,6 +14,7 @@
       "khr_geometry_sphere",
       "khr_geometry_triangle",
       "khr_instance_transform",
+      "khr_instance_transform_array",
       "khr_light_directional",
       "khr_light_hdri",
       "khr_light_point",

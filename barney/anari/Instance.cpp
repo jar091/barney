@@ -9,7 +9,8 @@
 namespace BARNEY_NS {
   namespace anari {
     
-    Instance::Instance(BarneyGlobalState *s) : Object(ANARI_INSTANCE, s) {}
+    Instance::Instance(BarneyGlobalState *s)
+      : Object(ANARI_INSTANCE, s), m_xfmArray(this) {}
 
     Instance::~Instance()
     {
@@ -20,6 +21,9 @@ namespace BARNEY_NS {
     {
       math::mat4 xfm = anari::math::identity;
       getParam("transform", ANARI_FLOAT32_MAT4, &xfm);
+      // KHR_INSTANCE_TRANSFORM_ARRAY ('id' arrays are not read: barney
+      // numbers the instances for the instance ID channel)
+      m_xfmArray = getParamObject<Array1D>("transform");
 
       math::mat4 prevXfm = xfm;
       m_hasPrevTransform = getParam("motion.transform",
@@ -60,6 +64,13 @@ namespace BARNEY_NS {
 
     void Instance::finalize()
     {
+      if (m_xfmArray && m_xfmArray->elementType() != ANARI_FLOAT32_MAT4) {
+        reportMessage(ANARI_SEVERITY_WARNING,
+                      "'transform' array elements are %s, but need to be %s",
+                      anari::toString(m_xfmArray->elementType()),
+                      anari::toString(ANARI_FLOAT32_MAT4));
+        m_xfmArray = {};
+      }
       if (!m_group)
         reportMessage(ANARI_SEVERITY_WARNING, "missing 'group' on ANARIInstance");
     }
@@ -83,17 +94,24 @@ namespace BARNEY_NS {
       return m_group.ptr;
     }
 
-    void Instance::writeTransform(BNTransform *out) const
+    size_t Instance::numTransforms() const
     {
-      out->l.vx = (const bn_float3&)m_transform[0];
-      out->l.vy = (const bn_float3&)m_transform[1];
-      out->l.vz = (const bn_float3&)m_transform[2];
-      out->p    = (const bn_float3&)m_transform[3];
+      return m_xfmArray ? m_xfmArray->size() : size_t(1);
+    }
+
+    void Instance::writeTransform(BNTransform *out, size_t i) const
+    {
+      const math::mat4 &xfm
+        = m_xfmArray ? ((const math::mat4 *)m_xfmArray->begin())[i] : m_transform;
+      out->l.vx = (const bn_float3&)xfm[0];
+      out->l.vy = (const bn_float3&)xfm[1];
+      out->l.vz = (const bn_float3&)xfm[2];
+      out->p    = (const bn_float3&)xfm[3];
     };
   
     void Instance::writeMotionDelta(BNTransform *out) const
     {
-      const math::mat4 delta = m_hasPrevTransform
+      const math::mat4 delta = hasMotionTransform()
         ? math::mul(m_prevTransform, math::inverse(m_transform))
         : math::mat4(anari::math::identity);
       out->l.vx = (const bn_float3&)delta[0];
@@ -104,8 +122,6 @@ namespace BARNEY_NS {
   
     box3 Instance::bounds() const
     {
-      math::mat4 xfm = m_transform;
-
       const box3 local = group()->bounds();
 
       box3 result;
@@ -118,15 +134,20 @@ namespace BARNEY_NS {
       if (local.empty())
         return result;
 
-      // the box of all eight transformed corners: two of them do not
-      // bound the box once the transform rotates
-      for (int i = 0; i < 8; i++) {
-        const math::float4 corner((i & 1) ? local.upper.x : local.lower.x,
-                                  (i & 2) ? local.upper.y : local.lower.y,
-                                  (i & 4) ? local.upper.z : local.lower.z,
-                                  1.f);
-        const math::float4 p = mul(xfm, corner);
-        result.insert(math::float3(p.x, p.y, p.z));
+      const size_t count = numTransforms();
+      for (size_t k = 0; k < count; k++) {
+        const math::mat4 &xfm
+          = m_xfmArray ? ((const math::mat4 *)m_xfmArray->begin())[k] : m_transform;
+        // the box of all eight transformed corners: two of them do not
+        // bound the box once the transform rotates
+        for (int i = 0; i < 8; i++) {
+          const math::float4 corner((i & 1) ? local.upper.x : local.lower.x,
+                                    (i & 2) ? local.upper.y : local.lower.y,
+                                    (i & 4) ? local.upper.z : local.lower.z,
+                                    1.f);
+          const math::float4 p = mul(xfm, corner);
+          result.insert(math::float3(p.x, p.y, p.z));
+        }
       }
 
       return result;

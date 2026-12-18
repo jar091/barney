@@ -66,6 +66,18 @@ namespace BARNEY_NS {
         return true;
       }
 
+      // builds the model of this device's slot now, as the next
+      // render would, so that the application (anari-chop-suey) can
+      // build the slots of tethered devices at the same time, by a
+      // thread each, before it renders them one after the other
+      if (name == "barney.buildModel" && type == ANARI_BOOL) {
+        deviceState()->commitBuffer.flush();
+        makeCurrent();
+        const uint8_t built = 1;
+        std::memcpy(ptr, &built, sizeof(built));
+        return true;
+      }
+
       return Object::getProperty(name, type, ptr, size, flags);
     }
 
@@ -198,6 +210,33 @@ namespace BARNEY_NS {
       m_lastBarneyModelBuild = helium::newTimeStamp();
     }
 
+    size_t World::countTransforms() const
+    {
+      size_t count = 0;
+      for (auto inst : m_instances)
+        if (inst && inst->group())
+          count += inst->numTransforms();
+      return count;
+    }
+
+    void World::appendAttributes(InstanceAttributes &attributes,
+                                 const Instance *inst,
+                                 size_t numTransforms)
+    {
+      // the attributes of an instance apply to all of its transforms,
+      // the last 'inst->numTransforms()' ones of 'numTransforms'
+      if (!inst->attributes)
+        return;
+      const size_t begin = numTransforms - inst->numTransforms();
+      for (int i = 0; i < Instance::Attributes::count; i++) {
+        if (isnan(inst->attributes->values[i].x))
+          continue;
+        if (attributes[i].size() < begin)
+          attributes[i].resize(begin, math::float4(NAN));
+        attributes[i].resize(numTransforms, inst->attributes->values[i]);
+      }
+    }
+
     void World::fullRebuild()
     {
       auto barneyModel = tetheredModel->model;
@@ -206,8 +245,10 @@ namespace BARNEY_NS {
       std::vector<BNGroup>     barneyGroups;
       std::vector<BNTransform> barneyTransforms;
       InstanceAttributes attributes;
-      barneyGroups.reserve(m_instances.size());
-      barneyTransforms.reserve(m_instances.size());
+      // one barney instance per transform (KHR_INSTANCE_TRANSFORM_ARRAY)
+      const size_t numTransforms = countTransforms();
+      barneyGroups.reserve(numTransforms);
+      barneyTransforms.reserve(numTransforms);
 
       std::map<const Group *, BNGroup> groupDedup;
 
@@ -223,19 +264,14 @@ namespace BARNEY_NS {
         if (!bg)
           continue;
 
-        BNTransform bt;
-        inst->writeTransform(&bt);
-        barneyTransforms.push_back(bt);
-        barneyGroups.push_back(bg);
-        if (!inst->attributes)
-          continue;
-        for (int i = 0; i < Instance::Attributes::count; i++) {
-          if (isnan(inst->attributes->values[i].x))
-            continue;
-          while (attributes[i].size() < barneyTransforms.size())
-            attributes[i].push_back(math::float4(NAN));
-          attributes[i].back() = inst->attributes->values[i];
+        const size_t count = inst->numTransforms();
+        for (size_t k = 0; k < count; k++) {
+          BNTransform bt;
+          inst->writeTransform(&bt, k);
+          barneyTransforms.push_back(bt);
+          barneyGroups.push_back(bg);
         }
+        appendAttributes(attributes, inst, barneyTransforms.size());
       }
 
       assert(barneyModel);
@@ -258,7 +294,7 @@ namespace BARNEY_NS {
 
       std::vector<BNTransform> barneyTransforms;
       InstanceAttributes attributes;
-      barneyTransforms.reserve(m_instances.size());
+      barneyTransforms.reserve(countTransforms());
       for (auto &a : attributes)
         a.clear();
 
@@ -266,19 +302,13 @@ namespace BARNEY_NS {
         if (!inst) continue;
         if (!inst->group()) continue;
 
-        BNTransform bt;
-        inst->writeTransform(&bt);
-        barneyTransforms.push_back(bt);
-
-        if (!inst->attributes)
-          continue;
-        for (int i = 0; i < Instance::Attributes::count; i++) {
-          if (isnan(inst->attributes->values[i].x))
-            continue;
-          while (attributes[i].size() < barneyTransforms.size())
-            attributes[i].push_back(math::float4(NAN));
-          attributes[i].back() = inst->attributes->values[i];
+        const size_t count = inst->numTransforms();
+        for (size_t k = 0; k < count; k++) {
+          BNTransform bt;
+          inst->writeTransform(&bt, k);
+          barneyTransforms.push_back(bt);
         }
+        appendAttributes(attributes, inst, barneyTransforms.size());
       }
 
       assert(barneyModel);
@@ -305,12 +335,12 @@ namespace BARNEY_NS {
         return;
       }
       std::vector<BNTransform> deltas;
-      deltas.reserve(m_instances.size());
+      deltas.reserve(countTransforms());
       for (auto inst : m_instances) {
         if (!inst || !inst->group()) continue;
         BNTransform bt;
         inst->writeMotionDelta(&bt);
-        deltas.push_back(bt);
+        deltas.insert(deltas.end(), inst->numTransforms(), bt);
       }
       bnSetInstanceMotionDeltas(barneyModel, slot,
                                 deltas.data(),

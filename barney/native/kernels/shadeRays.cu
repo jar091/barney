@@ -138,6 +138,30 @@ namespace BARNEY_NS {
       return true;
     }
 
+    /*! the gobo of the directional lights at P (World::DD::sunGobo),
+      bilinear; 1 without one or outside it */
+    inline __rtc_device
+    float sunGoboAt(const World::DD &world, const vec3f P)
+    {
+      if (!world.sunGobo)
+        return 1.f;
+      const vec3f d = P - world.sunGoboOrigin;
+      const float u = dot(d, world.sunGoboU);
+      const float v = dot(d, world.sunGoboV);
+      if (!(u >= 0.f && u <= 1.f && v >= 0.f && v <= 1.f))
+        return 1.f;
+      const int w = world.sunGoboDims.x, h = world.sunGoboDims.y;
+      const float x = fminf(fmaxf(u * w - .5f, 0.f), float(w - 1));
+      const float y = fminf(fmaxf(v * h - .5f, 0.f), float(h - 1));
+      const int x0 = int(x), y0 = int(y);
+      const int x1 = min(x0 + 1, w - 1), y1 = min(y0 + 1, h - 1);
+      const float fx = x - x0, fy = y - y0;
+      const float *g = world.sunGobo;
+      const float a = g[size_t(y0) * w + x0] * (1.f - fx) + g[size_t(y0) * w + x1] * fx;
+      const float b = g[size_t(y1) * w + x0] * (1.f - fx) + g[size_t(y1) * w + x1] * fx;
+      return a * (1.f - fy) + b * fy;
+    }
+
     inline __rtc_device
     bool sampleDirLights(Light::Sample &ls,
                          const World::DD &world,
@@ -185,6 +209,7 @@ namespace BARNEY_NS {
         = BARNEY_INF;
       ls.radiance
         = light.color*light.radiance
+        * sunGoboAt(world,P)
         * 1.f/(weights[i]/sumWeights
                * (float(RESERVOIR_SIZE)/float(world.numDirLights)));
       ls.pdf = BARNEY_INF;
@@ -319,6 +344,9 @@ namespace BARNEY_NS {
 #if USE_MIS
                       bool &lightNeedsMIS,
                       bool &lightIsDirLight,
+                      /*! the probability with which the environment
+                        was (or would have been) the sampled light */
+                      float &envSelectProb,
 #endif
                       bool dbg)
     {
@@ -334,13 +362,21 @@ namespace BARNEY_NS {
 # else
       lightNeedsMIS = false;
 # endif
+      envSelectProb = 0.f;
 #endif
 
 #if ENV_LIGHT_SAMPLING
       Light::Sample els;
+      // Weighted by its radiance over its pdf, as the area lights:
+      // for an importance-sampled environment that is about its
+      // power, nearly the same for every sample, so the probability
+      // of picking the environment hardly depends on the sample (the
+      // MIS weights of the paths which hit the environment use it,
+      // see bounce()).
       float elsWeight
         = (sampleEnvLight(els,world,renderer,P,Ng,random,dbg)
-           ? (reduce_max(els.radiance)/*/els.pdf*/)
+           && els.pdf > 0.f && !isinf(els.pdf)
+           ? (reduce_max(els.radiance)/els.pdf)
            : 0.f);
       if (dbg)
         printf("els rad %f %f %f pdf %f\n",
@@ -379,6 +415,9 @@ namespace BARNEY_NS {
 
       elsWeight *= 1.f/sumWeights;
       alsWeight *= 1.f/sumWeights;
+#if USE_MIS
+      envSelectProb = elsWeight;
+#endif
       dlsWeight *= 1.f/sumWeights;
       plsWeight *= 1.f/sumWeights;
       
@@ -695,6 +734,7 @@ namespace BARNEY_NS {
 #if USE_MIS
       bool lightNeedsMIS = false;
       bool lightIsDirLight = false;
+      float envSelectProb = 0.f;
 #endif
       if (dbg)
         printf("sampling lights with N %f %f %f\n",Ngff.x,Ngff.y,Ngff.z);
@@ -706,6 +746,7 @@ namespace BARNEY_NS {
 #if USE_MIS
                        lightNeedsMIS,
                        lightIsDirLight,
+                       envSelectProb,
 #endif
                        dbg)) {
         if (dbg)
@@ -796,8 +837,10 @@ namespace BARNEY_NS {
           shadowState.misWeight = 1.f;
 #if USE_MIS
           if (!lightIsDirLight && lightNeedsMIS) {
+            // the pdf of the light strategy includes the probability
+            // of picking the environment among the lights
             float pdf_lightRay_lightDir
-              = envLightPdf(world,ls.direction,Ngff);
+              = envSelectProb * envLightPdf(world,ls.direction,Ngff);
             float pdf_scatterRay_lightDir
               = bsdf.pdf(dg,ls.direction);
             // compute MIS weight weight that shadow direction
@@ -989,10 +1032,17 @@ namespace BARNEY_NS {
       
       
 #if USE_MIS
-      if (lightNeedsMIS && !isinf(scatterResult.pdf)) {
+      // The environment light could have been sampled here (with
+      // probability envSelectProb), whichever light was: a path that
+      // hits it always gets the MIS weight of the BSDF strategy.
+      // (Weighing it only when the environment was the sampled light
+      // counted the sky twice at the vertices where another light
+      // was: the sky light was about 30% too bright in a scene with
+      // a sun.)
+      if (envSelectProb > 0.f && !isinf(scatterResult.pdf)) {
         float pdf_scatterRay_scatterDir = bsdf.pdf(dg,ray.dir);
         float pdf_lightRay_scatterDir
-          = envLightPdf(world,ray.dir,Ngff);
+          = envSelectProb * envLightPdf(world,ray.dir,Ngff);
         
         state.misWeight
           = pdf_scatterRay_scatterDir

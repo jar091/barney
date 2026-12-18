@@ -8,6 +8,9 @@
 #include "native/material/HostMaterial.h"
 #include "native/render/MaterialRegistry.h"
 #include "native/render/SamplerRegistry.h"
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
 
 namespace BARNEY_NS {
   namespace native {
@@ -25,6 +28,47 @@ namespace BARNEY_NS {
         pld->dirLights = 0;
         pld->pointLights = 0;
       }
+      loadSunGobo();
+    }
+
+    void World::loadSunGobo()
+    {
+      const char *path = getenv("BARNEY_SUN_GOBO");
+      const char *dims = getenv("BARNEY_SUN_GOBO_DIMS");
+      const char *xfm = getenv("BARNEY_SUN_GOBO_XFM");
+      if (!path || !dims || !xfm)
+        return;
+      vec2i size;
+      vec3f o, u, v;
+      if (sscanf(dims, "%i %i", &size.x, &size.y) != 2
+          || sscanf(xfm, "%f %f %f %f %f %f %f %f %f",
+                    &o.x, &o.y, &o.z, &u.x, &u.y, &u.z, &v.x, &v.y, &v.z) != 9
+          || size.x <= 0 || size.y <= 0) {
+        std::cout << "#barney: BARNEY_SUN_GOBO_DIMS/_XFM can't be read" << std::endl;
+        return;
+      }
+      std::vector<float> values(size_t(size.x) * size.y);
+      std::ifstream in(path, std::ios::binary);
+      in.read((char *)values.data(), values.size() * sizeof(float));
+      if (!in) {
+        std::cout << "#barney: can't read the gobo " << path << std::endl;
+        return;
+      }
+      sunGoboDims = size;
+      sunGoboOrigin = o;
+      // the edges become the gradients of u and v
+      sunGoboU = u * (1.f / dot(u, u));
+      sunGoboV = v * (1.f / dot(v, v));
+      for (auto device : *devices) {
+        SetActiveGPU forDuration(device);
+        PLD *pld = getPLD(device);
+        auto rtc = device->rtc;
+        size_t numBytes = values.size() * sizeof(float);
+        pld->sunGobo = (float *)rtc->allocMem(numBytes);
+        rtc->copy(pld->sunGobo, values.data(), numBytes);
+      }
+      std::cout << "#barney: gobo of the directional lights " << path << " ("
+                << size.x << "x" << size.y << ")" << std::endl;
     }
     
     World::~World()
@@ -37,6 +81,7 @@ namespace BARNEY_NS {
         if (pld->dirLights)    rtc->freeMem(pld->dirLights);
         if (pld->pointLights)  rtc->freeMem(pld->pointLights);
         if (pld->motionDeltas) rtc->freeMem(pld->motionDeltas);
+        if (pld->sunGobo)      rtc->freeMem(pld->sunGobo);
       }
     }
 
@@ -58,6 +103,11 @@ namespace BARNEY_NS {
       dd.dirLights
         = (DirLight::DD *)pld->dirLights;
       dd.numDirLights = pld->numDirLights;
+      dd.sunGobo = pld->sunGobo;
+      dd.sunGoboDims = sunGoboDims;
+      dd.sunGoboOrigin = sunGoboOrigin;
+      dd.sunGoboU = sunGoboU;
+      dd.sunGoboV = sunGoboV;
       dd.pointLights
         = (PointLight::DD *)pld->pointLights;
       dd.numPointLights = pld->numPointLights;

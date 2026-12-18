@@ -33,6 +33,13 @@ namespace BARNEY_NS {
       = std::array<std::vector<math::float4>, Instance::Attributes::count>;
 
       void buildBarneyModel();
+      // number of barney instances: all transforms of all instances
+      size_t countTransforms() const;
+      // appends the attributes of 'inst', whose transforms are the last
+      // ones of the 'numTransforms' so far
+      static void appendAttributes(InstanceAttributes &attributes,
+                                   const Instance *inst,
+                                   size_t numTransforms);
       void uploadInstanceAttributes(const InstanceAttributes &attributes);
       void uploadMotionDeltas();
       void fullRebuild();

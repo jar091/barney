@@ -5,6 +5,7 @@
 #pragma once
 
 #include "anari/Group.h"
+#include "anari/Array.h"
 
 namespace BARNEY_NS {
   namespace anari {
@@ -31,10 +32,16 @@ namespace BARNEY_NS {
 
       const Group *group() const;
 
-      /*! writes the anari 4x4 matrix out into a barney-style 4x3
+      /*! number of transforms: the size of the 'transform' array
+        (KHR_INSTANCE_TRANSFORM_ARRAY), else 1. Each one is an instance
+        of the group of its own in the barney model */
+      size_t numTransforms() const;
+
+      /*! writes the anari 4x4 matrix (the i'th one of the array of
+        transforms, if there is one) out into a barney-style 4x3
         matrix, into the memory location indicated by the provided
         pointer */
-      void writeTransform(BNTransform *out) const;
+      void writeTransform(BNTransform *out, size_t i = 0) const;
 
       /*! world-space motion delta = prev_transform * inverse(curr_transform).
         Returns identity if no motion.transform param was set (i.e. object
@@ -43,8 +50,10 @@ namespace BARNEY_NS {
       void writeMotionDelta(BNTransform *out) const;
 
       /*! true iff the app supplied a motion.transform param on this
-        instance (not just left it at the default of curr==prev). */
-      bool hasMotionTransform() const { return m_hasPrevTransform; }
+        instance (not just left it at the default of curr==prev). An
+        instance with an array of transforms has no motion */
+      bool hasMotionTransform() const
+      { return m_hasPrevTransform && !m_xfmArray; }
 
       box3 bounds() const;
 
@@ -54,6 +63,8 @@ namespace BARNEY_NS {
       int         m_id = ~0;
     private:
       math::mat4  m_transform;
+      // KHR_INSTANCE_TRANSFORM_ARRAY: one instance per transform
+      helium::ChangeObserverPtr<Array1D> m_xfmArray;
       math::mat4  m_prevTransform;
       bool        m_hasPrevTransform = false;
       helium::IntrusivePtr<Group> m_group;
