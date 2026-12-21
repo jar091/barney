@@ -28,8 +28,7 @@ namespace BARNEY_NS {
         PossiblyMappedParameter::DD color;
         PossiblyMappedParameter::DD opacity;
       };
-      AnariMatte(LDGContext *context);
-      virtual ~AnariMatte() = default;
+      AnariMatte(Device *device);
 
       bool setString(const std::string &member,
                      const std::string &value) override;
@@ -44,7 +43,7 @@ namespace BARNEY_NS {
       
       std::string toString() const override { return "AnariMatte"; }
       
-      DeviceMaterial getDD(Device *device) override;
+      DeviceMaterial getDD() override;
       
       PossiblyMappedParameter color   = vec3f(.8f);
       PossiblyMappedParameter opacity = 1.f;
@@ -57,22 +56,10 @@ namespace BARNEY_NS {
                                           bool dbg) const
     {
       vec4f baseColor = this->color.eval(hitData,samplers,dbg);
-# if 1
       // ANARI matte: Lambertian BRDF color/pi (the albedo is the color
       // itself, not scaled down).
       packedBSDF::Lambertian bsdf;
       (vec3f&)bsdf.albedo = (const vec3f&)baseColor;
-# else
-      packedBSDF::NVisii bsdf;
-      bsdf.setDefaults();
-
-      bsdf.baseColor = (const vec3f&)baseColor;
-
-      bsdf.specular = 0.f;
-      bsdf.metallic = 0.0f;
-      bsdf.roughness = 1.f;
-      bsdf.ior = 1.f;
-# endif
       return bsdf;
     }
 

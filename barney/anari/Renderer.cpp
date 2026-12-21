@@ -10,11 +10,15 @@ namespace BARNEY_NS {
     Renderer::Renderer(BarneyGlobalState *s)
       : Object(ANARI_RENDERER, s), m_backgroundImage(this)
     {
-      barneyRenderer = bnRendererCreate(deviceState()->tether->context, "default");
+      barneyRenderer = bnRendererCreate(deviceState()->tether->context,
+                                        deviceState()->slot,
+                                        "default");
     }
 
     Renderer::~Renderer()
     {
+      if (barneyBackgroundImage)
+        bnRelease(barneyBackgroundImage);
       bnRelease(barneyRenderer);
     }
 
@@ -24,16 +28,23 @@ namespace BARNEY_NS {
       m_ambientRadiance = getParam<float>("ambientRadiance", 1.f);
       m_crosshairs = getParam<bool>("crosshairs", false);
       m_denoise = getParam<bool>("denoise", false);
-      m_fadeOutDenoiser = getParam<bool>("fadeOutDenoiser", true);
+      m_fadeOutDenoiser = getParam<bool>("fadeOutDenoiser", false);
       m_upscale = getParam<bool>("upscale", false);
       m_background = getParam<math::float4>("background", math::float4(0, 0, 0, 1));
-      m_backgroundImage = getParamObject<Array2D>("background");
-      m_cutPlane = getParam<math::float4>("cutPlane", math::float4(0, 0, 0, 0));
-#if BARNEY_USE_MULTI_SCATTERING
-      m_maxVolumeBounces = getParam<int>("maxVolumeBounces", 8);
-      m_volumeMultiScatter = getParam<bool>("volumeMultiScatter", false);
-#endif
-      m_sampleLimit = std::clamp(getParam<int>("sampleLimit", 1024), 1, INT_MAX);
+      m_backgroundImage
+        = getParamObject<Array2D>("background");
+      m_backgroundSpecified
+        = m_backgroundImage || hasParam("background", ANARI_FLOAT32_VEC4);
+      m_cutPlane
+        = getParam<math::float4> ("cutPlane", math::float4(0, 0, 0, 0));
+
+      m_maxVolumeBounces
+        = getParam<int>  ("maxVolumeBounces", 8);
+      m_volumeMultiScatter
+        = getParam<bool>("volumeMultiScatter", false);
+
+      m_sampleLimit
+        = std::clamp(getParam<int>("sampleLimit", 1024), 1, INT_MAX);
 
       // path length limits and clamps; unset (or negative) ones keep
       // barney's built-in limits
@@ -49,13 +60,12 @@ namespace BARNEY_NS {
     void Renderer::finalize()
     {
       bnSetVec(barneyRenderer, "bgColor", m_background);
+      bnSet1i(barneyRenderer, "bgSpecified", (int)m_backgroundSpecified);
       bnSet1i(barneyRenderer, "crosshairs", (int)m_crosshairs);
       bnSet1i(barneyRenderer, "pathsPerPixel", (int)m_pixelSamples);
       bnSet1f(barneyRenderer, "ambientRadiance", m_ambientRadiance);
-#if BARNEY_USE_MULTI_SCATTERING
       bnSet1i(barneyRenderer, "maxVolumeBounces", m_maxVolumeBounces);
       bnSet1i(barneyRenderer, "volumeMultiScatter", (int)m_volumeMultiScatter);
-#endif
       bnSet1i(barneyRenderer, "sampleLimit", m_sampleLimit);
       bnSet1i(barneyRenderer, "maxBounce", m_maxBounce);
       bnSet1i(barneyRenderer, "maxDiffuseBounce", m_maxDiffuseBounce);
@@ -71,8 +81,12 @@ namespace BARNEY_NS {
         int sy = m_backgroundImage->size().y;
         const bn_float4 *texels
           = (const bn_float4 *)m_backgroundImage->data();
+        // the renderer keeps its own reference to the one it has now
+        if (barneyBackgroundImage)
+          bnRelease(barneyBackgroundImage);
         barneyBackgroundImage
-          = bnTexture2DCreate(deviceState()->tether->context,-1,
+          = bnTexture2DCreate(deviceState()->tether->context,
+                              deviceState()->slot,
                               BN_FLOAT4,sx,sy,
                               texels,
                               BN_TEXTURE_LINEAR,

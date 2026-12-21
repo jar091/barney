@@ -20,22 +20,23 @@ namespace BARNEY_NS {
       struct DD {
         vec4f              bgColor;
         rtc::TextureObject bgTexture;
+        /*! whether the app explicitly specified a background; if so,
+          primary rays that miss see that, even if there is an env map */
+        bool               bgSpecified;
         float              ambientRadiance;
         int                pathsPerPixel;
         vec4f              cutPlane;
-#if BARNEY_USE_MULTI_SCATTERING
         int                maxVolumeBounces;
         int                volumeMultiScatter;
-#endif
         /*! path length limits with the meaning of cycles: number of
           bounces after the camera hit, in total and per kind of
           bounce; -1 means 'not set' (the built-in limits apply). The
           bounce that exceeds a limit is still traced, but only
           collects emission and environment light */
-        int                maxBounce;
-        int                maxDiffuseBounce;
-        int                maxGlossyBounce;
-        int                maxTransmissionBounce;
+        int                maxBounce = -1;
+        int                maxDiffuseBounce = -1;
+        int                maxGlossyBounce = -1;
+        int                maxTransmissionBounce = -1;
         /*! limits of R+G+B of one light contribution to a path, for
           light arriving at the camera hit (direct) and at later hits
           (indirect); 0 means 'no clamp' */
@@ -43,15 +44,12 @@ namespace BARNEY_NS {
         float              clampIndirectSum;
       };
     
-      Renderer(Context *context);
-      virtual ~Renderer() {}
+      Renderer(Device *device);
 
       /*! pretty-printer for printf-debugging */
       std::string toString() const override;
 
-      static SP create(Context *context);
-
-      DD getDD(Device *device) const;
+      DD getDD() const;
     
       // ------------------------------------------------------------------
       /*! @{ parameter set/commit interface */
@@ -68,13 +66,12 @@ namespace BARNEY_NS {
         vec4f       bgColor;
         vec4f       cutPlane;
         Texture::SP bgTexture;
+        bool        bgSpecified = false;
         int         pathsPerPixel;
         float       ambientRadiance;
         int         crosshairs;
-#if BARNEY_USE_MULTI_SCATTERING
-        int         maxVolumeBounces = 8;
-        int         volumeMultiScatter = 0;
-#endif
+        int         maxVolumeBounces;
+        int         volumeMultiScatter;
         int         sampleLimit;
         int         maxBounce = -1;
         int         maxDiffuseBounce = -1;
@@ -85,14 +82,13 @@ namespace BARNEY_NS {
       } staged;
       vec4f       bgColor         = vec4f(0,0,0,1.f);
       Texture::SP bgTexture       = 0;
+      bool        bgSpecified     = false;
       int         pathsPerPixel   = 1;
       float       ambientRadiance = 1.f;
       int         crosshairs      = 0;
       vec4f       cutPlane        = vec4f(0,0,0,-1e30f);
-#if BARNEY_USE_MULTI_SCATTERING
       int         maxVolumeBounces = 8;
       int         volumeMultiScatter = 0;
-#endif
       // maximum number of samples accumulated:
       int         sampleLimit = 1024;
       /* path length limits and clamps, see DD; -1 and 0: not set */

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA
 // CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -9,10 +9,11 @@
 namespace BARNEY_NS {
   namespace anari {
 
-    /*! ANARI 'spot' light, a point light with an angular cone */
+    /*! the 'spot' (KHR_LIGHT_SPOT) and 'ring' (KHR_LIGHT_RING) lights;
+        a ring is a spot light whose emitter is a disk or annulus */
     struct SpotLight : public Light
     {
-      SpotLight(BarneyGlobalState *s);
+      SpotLight(BarneyGlobalState *s, bool isRing);
 
       void commitParameters() override;
 
@@ -20,19 +21,23 @@ namespace BARNEY_NS {
       const char *bnSubtype() const override;
       void setBarneyParameters() override;
 
+      const bool m_isRing;
+
       math::float3 m_position{0.f, 0.f, 0.f};
       math::float3 m_direction{0.f, 0.f, -1.f};
-
-      /*! SPEC: full opening angle of the cone, in radians */
-      float m_openingAngle = float(M_PI);
-      /*! SPEC: size of the angular falloff region inside the cone */
+      float m_openingAngle = M_PI;
       float m_falloffAngle = 0.1f;
+      /*! ring only */
+      float m_radius = 0.f;
+      float m_innerRadius = 0.f;
 
-      /*! SPEC: light emitted along the axis in W/sr */
+      /*! SPEC: of intensity (W/sr), power (W) and (ring only)
+          radiance (W/sr/m^2), the first one that is set determines
+          the brightness; NAN means 'not set' */
       float m_intensity = NAN;
-      /*! SPEC: overall emitted power in W */
-      float m_power = 1.f;
+      float m_power = NAN;
+      float m_radiance = NAN;
     };
 
   }
-} // ::barney_device
+}

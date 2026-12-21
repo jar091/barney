@@ -85,7 +85,7 @@ namespace BARNEY_NS {
         hitData.worldPosition   = worldP;
 
         hitData.objectPosition  = objectP;
-        hitData.worldNormal     = normalize(worldN);
+        hitData.worldShadingNormal     = normalize(worldN);
         hitData.objectNormal    = make_vec4f(normalize(objectN));
         hitData.primID          = primID;
         hitData.instID          = instID;
@@ -183,10 +183,9 @@ namespace BARNEY_NS {
       
         if (hit_t >= t_max) return;
         
-        // if (hit_t < t_max) {
-        // "abuse" ray.P to store local sphere coordinate
-        vec3f osPositionOfHit = /*shifted!*/org + /*shifted!*/hit_t*dir;
-        ray.P = osPositionOfHit;
+        /* do NOT write this to the ray yet: the ray may already have
+           another hit, and this one can still get rejected */
+        vec3f objectP = /*shifted!*/org + /*shifted!*/hit_t*dir;
         
         hit_t += t_move;
         
@@ -205,11 +204,6 @@ namespace BARNEY_NS {
 
         float t_hit = hit_t;
           
-        // vec3f org = ti.getWorldRayOrigin(); 
-        // vec3f dir = ti.getWorldRayDirection();
-        /*! isec code has temporarily stored object-space hit position
-          in ray.P, see below! */
-        vec3f objectP = ray.P;
         vec3f worldP = ti.transformPointFromObjectToWorldSpace(objectP);
           
         vec3f objectCenter
@@ -227,13 +221,13 @@ namespace BARNEY_NS {
         objectP = objectCenter + (objectRadius+eps)*objectN;
     
         vec3f worldN
-          = ti.transformVectorFromObjectToWorldSpace(objectN);
+          = ti.transformNormalFromObjectToWorldSpace(objectN);
 
         HitAttributes hitData;
         hitData.worldPosition   = worldP;
 
         hitData.objectPosition  = objectP;
-        hitData.worldNormal     = normalize(worldN);
+        hitData.worldShadingNormal     = normalize(worldN);
         hitData.objectNormal    = make_vec4f(normalize(objectN));
         hitData.primID          = primID;
         hitData.instID          = instID;
@@ -290,8 +284,8 @@ namespace BARNEY_NS {
         if (globals.hitIDs) {
           /* ID buffer rendering writes IDs no matter what transparency */
           const World::DD &world = globals.world;
-          float depth = hit_t;
-          int instID    = ti.getInstanceID();
+          float depth  = hit_t;
+          int   instID = ti.getInstanceID();
         
           const int rayID
             = ti.getLaunchIndex().x
@@ -303,7 +297,6 @@ namespace BARNEY_NS {
               = world.instIDToUserInstID
               ? world.instIDToUserInstID[instID]
               : instID;
-            globals.hitIDs[rayID].instID = world.rank;
             globals.hitIDs[rayID].objID  = self.userID;
             globals.hitIDs[rayID].depth  = depth;
           }

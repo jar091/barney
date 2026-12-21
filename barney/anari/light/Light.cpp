@@ -34,7 +34,9 @@ namespace BARNEY_NS {
     if (subtype == "quad")
       return new QuadLight(s);
     if (subtype == "spot")
-      return new SpotLight(s);
+      return new SpotLight(s, /*isRing*/false);
+    if (subtype == "ring")
+      return new SpotLight(s, /*isRing*/true);
     else
       return (Light *)new UnknownObject(ANARI_LIGHT, subtype, s);
   }

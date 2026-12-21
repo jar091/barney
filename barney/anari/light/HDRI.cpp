@@ -53,7 +53,7 @@ namespace BARNEY_NS {
       bnSetVec(m_bnLight, "direction", m_direction);
       bnSetVec(m_bnLight, "up",        m_up);
       bnSet1f (m_bnLight, "scale",     m_scale);
-      bnSet1f (m_bnLight, "visible",   m_visible ? 1.f : 0.f);
+      bnSet1i (m_bnLight, "visible",   (int)m_visible);
 
       assert(m_radiance);
       int width  = m_radiance->size().x;

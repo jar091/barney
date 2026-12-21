@@ -258,7 +258,7 @@ namespace BARNEY_NS {
         hitData.objectNormal    = make_vec4f(normalize(objectN));
         hitData.worldPosition
           = ti.transformPointFromObjectToWorldSpace(objectP);
-        hitData.worldNormal
+        hitData.worldShadingNormal
           = normalize(ti.transformNormalFromObjectToWorldSpace((const vec3f&)objectN));
 
         // compute a stable epsilon for surface offsetting
@@ -269,7 +269,7 @@ namespace BARNEY_NS {
         surfOfs_eps *= 1e-5f;
 
         // ... and shift the hit point just a little bit off the surface
-        hitData.worldPosition += surfOfs_eps * hitData.worldNormal;
+        hitData.worldPosition += surfOfs_eps * hitData.worldShadingNormal;
 
         // trigger the anari attribute evaluation
         self.setHitAttributes(hitData,interpolator,world,ray.dbg());
@@ -298,12 +298,16 @@ namespace BARNEY_NS {
             = ti.getLaunchIndex().x
             + ti.getLaunchDims().x
             * ti.getLaunchIndex().y;
-          globals.hitIDs[rayID].primID = primID;
-          globals.hitIDs[rayID].instID
-            = world.instIDToUserInstID
-            ? world.instIDToUserInstID[instID]
-            : instID;
-          globals.hitIDs[rayID].objID  = self.userID;
+          /* keep closest (ID-pass) hit only, and record its depth */
+          if (hit_t < globals.hitIDs[rayID].depth) {
+            globals.hitIDs[rayID].primID = primID;
+            globals.hitIDs[rayID].instID
+              = world.instIDToUserInstID
+              ? world.instIDToUserInstID[instID]
+              : instID;
+            globals.hitIDs[rayID].objID  = self.userID;
+            globals.hitIDs[rayID].depth  = hit_t;
+          }
         }
 
       }

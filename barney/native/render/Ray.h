@@ -15,9 +15,14 @@ namespace BARNEY_NS {
 #define NEW_RNG 1
 
     struct PathState {
-      vec3h    throughput;
+      // HDR lighting and path weights must not be limited to half range.
+      vec3f    throughput;
       int32_t  pixelID;
       float    misWeight;
+      struct {
+        vec3f color;
+        float alpha;
+      } miss;
       int      numDiffuseBounces;
       int      numVolumeBounces;
       /*! bounces off glossy/specular lobes and through surfaces, for
@@ -35,27 +40,48 @@ namespace BARNEY_NS {
       vec3h    mediumSigma;
     };
 
+    /*! what the all2all and two-stage modes send to the other ranks
+        to trace: everything of a Ray that trace reads */
     struct RayOnly {
       vec3f    org;
       vec3f    dir;
       float    tMax;
       struct {
         uint32_t isInMedium : 1;
-        uint32_t isSpecular : 1;
         uint32_t isShadowRay: 1;
         uint32_t dbg        : 1;
         uint32_t crosshair  : 1;
+        /*! see Ray::passTransmissive */
+        uint32_t passTransmissive : 1;
       };
+      /*! volumes and other stochastic geometry draw their random
+          numbers from it; without it, the rays traced for other ranks
+          share whatever seed was in the staging queue. Last, so its
+          8-byte alignment adds no padding (40 bytes, not 48) */
+      RNGSeed  rngSeed;
     };
 
     struct HitOnly {
       float tHit;
       vec3f       P;
-      vec3h       N;
+      vec3h       shadingNormal;
+      vec3h       geometricNormal;
       uint16_t bsdfType   : 4;
       PackedBSDF::Data hitBSDF;
     };
     
+#if RTC_DEVICE_CODE
+    inline __rtc_device vec3f normalizeSurfaceNormal(vec3f n)
+    {
+      // Scaling first avoids float overflow/underflow for valid inverse
+      // transforms. Preserve the zero normal that identifies volume hits.
+      const float scale = max(fabsf(n.x),max(fabsf(n.y),fabsf(n.z)));
+      if (scale == 0.f) return n;
+      n = n / scale;
+      return normalize(n);
+    }
+#endif
+
     struct Ray {
 #if RTC_DEVICE_CODE
       inline __rtc_device void setVolumeHit(vec3f P, float t, vec3f albedo,
@@ -69,15 +95,24 @@ namespace BARNEY_NS {
       inline __rtc_device void setVolumeHit(vec3f P, float t, vec3f albedo);
       inline __rtc_device PackedBSDF getBSDF() const;
       inline __rtc_device void setHit(vec3f P, vec3f N, float t,
-                                    const PackedBSDF &packedBSDF);
+                                    const PackedBSDF &packedBSDF,
+                                    vec3f geometricNormal = vec3f(0.f));
       
-      inline __rtc_device bool hadHit() const { return bsdfType != PackedBSDF::NONE; }
+      inline __rtc_device bool hadHit() const { return bsdfType != PackedBSDF::INVALID; }
       inline __rtc_device void clearHit(float newTMax = BARNEY_INF)
-      { bsdfType = PackedBSDF::NONE; tMax = newTMax; }
+      { bsdfType = PackedBSDF::INVALID; tMax = newTMax; }
       
       inline __rtc_device void packNormal(vec3f N);
       inline __rtc_device vec3f unpackNormal() const;
-      inline __rtc_device vec3f getN() const  { return unpackNormal(); }
+      inline __rtc_device vec3f getShadingNormal() const  { return unpackNormal(); }
+      inline __rtc_device vec3f getGeometricNormal() const
+      {
+        const vec3f n = (vec3f)geometricNormal;
+        return dot(n,n) > 0.f ? normalize(n) : n;
+      }
+
+      inline __rtc_device void markAsInvalid() { tMax = -1.f; }
+      inline __rtc_device bool valid() const { return tMax > 0.f; };
 #endif
 
       vec3f   org;
@@ -86,11 +121,11 @@ namespace BARNEY_NS {
       RNGSeed rngSeed;
 
       vec3f       P;
-      vec3h       N;
+      vec3h       shadingNormal;
+      vec3h       geometricNormal;
       struct {
         uint16_t bsdfType   : 4;
         uint16_t isInMedium : 1;
-        uint16_t isSpecular : 1;
         uint16_t isShadowRay: 1;
         uint16_t crosshair  : 1;
         uint16_t _dbg       : 1;
@@ -104,10 +139,7 @@ namespace BARNEY_NS {
         return _dbg;
       }
       
-      union {
-        PackedBSDF::Data hitBSDF;
-        bn_float4 missColor;
-      };
+      PackedBSDF::Data hitBSDF;
     };
   
 #if RTC_DEVICE_CODE
@@ -117,9 +149,13 @@ namespace BARNEY_NS {
     }
     
     inline __rtc_device void Ray::setHit(vec3f P, vec3f N, float t,
-                                       const PackedBSDF &packedBSDF)
+                                       const PackedBSDF &packedBSDF,
+                                       vec3f geometricNormal)
     {
       this->packNormal(N);
+      const vec3f ng = normalizeSurfaceNormal(geometricNormal);
+      this->geometricNormal = dot(ng,ng) > 0.f
+        ? ng : normalizeSurfaceNormal(N);
       this->hitBSDF   = packedBSDF.data;
       this->bsdfType  = packedBSDF.type;
       this->tMax      = t;
@@ -161,12 +197,24 @@ namespace BARNEY_NS {
       setHit(P, vec3f(0.f), t, packedBSDF::SimplePhase(albedo));
     }
 
+    inline __rtc_device vec3f directLightContribution(vec3f incoming,
+                                                      const EvalRes &bsdf,
+                                                      vec3f radiance,
+                                                      float lightProbability,
+                                                      float competingPdf)
+    {
+      // competingPdf folds MIS into the denominator: it is the density of
+      // the eligible continuation estimator, zero when there is none.
+      return incoming * (bsdf.value / (lightProbability + competingPdf))
+          * radiance;
+    }
+
     inline __rtc_device
     void makeShadowRay(Ray &ray,
                        PathState &state,
                        vec3f _tp, vec3f _org, vec3f _dir, float len)
     {
-      ray.bsdfType = PackedBSDF::NONE;
+      ray.bsdfType = PackedBSDF::INVALID;
       ray.isShadowRay = 1;
       ray.isInMedium = 0;
       ray.passTransmissive = 0;
@@ -182,16 +230,18 @@ namespace BARNEY_NS {
       ray.org = _org;
       ray.tMax = len;
       state.throughput = _tp;
+      state.misWeight = 1.f;
     }
 
     inline __rtc_device void Ray::packNormal(vec3f N)
     {
-      this->N = N;
+      this->shadingNormal = normalizeSurfaceNormal(N);
     }
   
     inline __rtc_device vec3f Ray::unpackNormal() const
     {
-      return (vec3f)N;
+      const vec3f n = (vec3f)shadingNormal;
+      return dot(n,n) > 0.f ? normalize(n) : n;
     }
     
     inline __rtc_device

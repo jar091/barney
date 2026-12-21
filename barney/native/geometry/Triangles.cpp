@@ -11,12 +11,16 @@ namespace BARNEY_NS {
 
     RTC_IMPORT_TRIANGLES_GEOM(Triangles,Triangles,Triangles::DD,true,false);
 
-    Triangles::Triangles(Context *context, DevGroup::SP devices)
-      : Geometry(context,devices)
+    Triangles::Triangles(Device *device)
+      : Geometry(device)
     {}
-  
-    Triangles::~Triangles()
-    {}
+
+    void Triangles::writeDD(Triangles::DD &dd)
+    {
+      Geometry::writeDD(dd);
+      dd.vertices = (const vec3f *)vertices->getDD();
+      dd.indices = (const vec3i *)indices->getDD();
+    }
   
     /*! handle data arrays for vertices and indices; note that
       'general' geometry attributes of the ANARI material system
@@ -41,34 +45,30 @@ namespace BARNEY_NS {
   
     void Triangles::commit() 
     {
-      for (auto device : *devices) {
-        PLD *pld = getPLD(device);
-        if (pld->triangleGeoms.empty()) {
-          rtc::GeomType *gt
-            = device->geomTypes.get(createGeomType_Triangles);
-          rtc::Geom *geom = gt->createGeom();
-          pld->triangleGeoms = { geom };
-        }
-    
-        rtc::Geom *geom = pld->triangleGeoms[0];
-        rtc::Buffer *verticesBuffer
-          = vertices->getPLD(device)->rtcBuffer;
-        rtc::Buffer *indicesBuffer
-          = indices->getPLD(device)->rtcBuffer;
-      
-        int numVertices = (int)vertices->count;
-        int numIndices  = (int)indices->count;
-      
-        geom->setVertices(verticesBuffer,numVertices);
-        geom->setIndices(indicesBuffer,numIndices);
-        Triangles::DD dd;
-        Geometry::writeDD(dd,device);
-        dd.vertices  = (vec3f*)vertices->getDD(device);
-        dd.indices   = (vec3i*)indices->getDD(device);
-
-        // done:
-        geom->setDD(&dd);
+      auto pld = &this->rtc;
+      if (pld->triangleGeoms.empty()) {
+        rtc::GeomType *gt
+          = device->geomTypes.get(createGeomType_Triangles);
+        rtc::Geom *geom = gt->createGeom();
+        pld->triangleGeoms = { geom };
       }
+    
+      rtc::Geom *geom = pld->triangleGeoms[0];
+      rtc::Buffer *verticesBuffer
+        = vertices->rtcBuffer;
+      rtc::Buffer *indicesBuffer
+        = indices->rtcBuffer;
+      
+      int numVertices = (int)vertices->count;
+      int numIndices  = (int)indices->count;
+      
+      geom->setVertices(verticesBuffer,numVertices);
+      geom->setIndices(indicesBuffer,numIndices);
+      Triangles::DD dd;
+      writeDD(dd);
+      
+      // done:
+      geom->setDD(&dd);
     }
     
   }

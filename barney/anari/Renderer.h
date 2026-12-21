@@ -33,14 +33,18 @@ namespace BARNEY_NS {
       float m_ambientRadiance{0.8f};
       bool m_crosshairs{false};
       bool m_denoise{true};
-      bool m_fadeOutDenoiser{true};
+      bool m_fadeOutDenoiser{false};
       bool m_upscale{false};
       anari::math::float4 m_background{0.f, 0.f, 0.f, 1.f};
+      /*! whether the app set 'background' (color or image) at all */
+      bool m_backgroundSpecified{false};
       anari::math::float4 m_cutPlane{0.f, 0.f, 0.f, -1e30f};
-#if BARNEY_USE_MULTI_SCATTERING
+
+      /*! @{ for multi-scattering: as of the time fo this writing
+          these are not in the spec yet */
       int m_maxVolumeBounces{8};
       bool m_volumeMultiScatter{false};
-#endif
+      /*! @} */
       /* path length limits and clamps with the names and the meaning
          of cycles; -1 and 0: not set */
       int m_maxBounce{-1};

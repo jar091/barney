@@ -7,7 +7,7 @@
 #include "native/light/Light.h"
 #include "native/DeviceGroup.h"
 #include "native/common/math.h"
-#include "native/render/DG.h"
+#include "native/render/ShadingInteraction.h"
 
 /*! for debugging only - if enabled the envmap light will return a
   constant radiance no matter what map was specified */
@@ -20,8 +20,9 @@ namespace BARNEY_NS {
 
     struct EnvMapLight : public Light {
       typedef std::shared_ptr<EnvMapLight> SP;
-      EnvMapLight(Context *context,
-                  const DevGroup::SP &devices);
+      EnvMapLight(Device *device);
+      // Context *context,
+      //             const DevGroup::SP &devices);
       virtual ~EnvMapLight();
     
       struct DD {
@@ -41,13 +42,15 @@ namespace BARNEY_NS {
         rtc::TextureObject  texture = 0;
         vec2i               dims;
         float               scale;
-        /*! whether primary rays see the map as background */
-        float               visible = 1.f;
+        /*! whether primary rays may see the env map; if not (or if the
+          renderer has an explicitly specified background) they see
+          the background. Illumination is not affected */
+        bool                visible = true;
         const float        *cdf_y = 0;
         const float        *allCDFs_x = 0;
       };
 
-      DD getDD(Device *device, const affine3f &xfm);
+      DD getDD(const affine3f &xfm);
 
       // ==================================================================
       std::string toString() const override { return "EnvMapLight"; }
@@ -56,6 +59,7 @@ namespace BARNEY_NS {
       /*! @{ parameter set/commit interface */
       void commit() override;
       bool set1f(const std::string &member, const float &value) override;
+      bool set1i(const std::string &member, const int &value) override;
       bool set2i(const std::string &member, const vec2i &value) override;
       bool set3f(const std::string &member, const vec3f &value) override;
       bool setObject(const std::string &member, const Object::SP &value) override;
@@ -65,25 +69,29 @@ namespace BARNEY_NS {
     private:
       void computeCDFs();
     public: // =========== PLD STUFF ===========
-      struct PLD {
+      // struct PLD {
+      //   rtc::Buffer  *cdf_y = 0;
+      //   rtc::Buffer  *allCDFs_x = 0;
+      
+      //   rtc::ComputeKernel2D *computeWeights_xy;
+      //   rtc::ComputeKernel1D *computeCDFs_doLine;
+      //   rtc::ComputeKernel1D *normalize_cdf_y;
+      // };
+
+      // PLD *getPLD(Device *);
+      // std::vector<PLD> perLogical;
+      struct {
         rtc::Buffer  *cdf_y = 0;
         rtc::Buffer  *allCDFs_x = 0;
+      } rtc;
       
-        rtc::ComputeKernel2D *computeWeights_xy;
-        rtc::ComputeKernel1D *computeCDFs_doLine;
-        rtc::ComputeKernel1D *normalize_cdf_y;
-      };
-
-      PLD *getPLD(Device *);
-      std::vector<PLD> perLogical;
-    
     public: // =========== parameters ===========
       struct {
         Texture::SP texture;
         vec3f       direction { 1.f, 0.f, 0.f };
         vec3f       up        { 0.f, 0.f, 1.f };
         float       scale = 1.f;
-        float       visible = 1.f;
+        bool        visible = true;
       } params;
       Texture::SP texture;
 
@@ -142,24 +150,14 @@ namespace BARNEY_NS {
       return ONE_OVER_FOUR_PI;
 #endif
   
-      if (!texture)
-        // if we don't have a texture barney will use a env-map light
-        // with constant ambient radiance; the pdf of that will be a
-        // uniform 1/(4*PI). It would be cleaner to have this handled in
-        // a wrapper class that handles both env-map and non-env-map
-        // cases (instead of returning a proper non-envmap pdf from the
-        // envmap class...), but shadeRays currently only asks the
-        // envmap for the light pdf, so this is the best way to put
-        // it... for now.
-        return ONE_OVER_FOUR_PI;
+      if (!texture) return 0.f;
     
       vec2i pixel = worldToPixel(dir);
       float pdf_y = cdfGetPDF(pixel.y,cdf_y,dims.y);
 
       float pdf_x = cdfGetPDF(pixel.x,allCDFs_x+pixel.y*dims.x,dims.x);
 
-      float rel_y = (pixel.y+.5f) / dims.y;
-      const float theta = ONE_PI * rel_y;
+      const float theta = sphericalTheta(normalize(xfmVector(toLocal,dir)));
 
       return pdf_x * pdf_y * 1.f/(TWO_PI*ONE_PI*sinf(theta));
     }
@@ -246,6 +244,7 @@ namespace BARNEY_NS {
       sample.pdf
         = pdf_x*pdf_y
         * 1.f/(TWO_PI*ONE_PI*sinf(theta));
+      sample.environment = true;
     
       sample.distance = BARNEY_INF;
       return sample;

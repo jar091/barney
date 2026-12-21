@@ -26,8 +26,8 @@ namespace BARNEY_NS {
       m_zeroGroup->refDec(helium::RefType::PUBLIC);
       m_zeroInstance->refDec(helium::RefType::PUBLIC);
 
-      int uniqueModelID = deviceState()->nextUniqueModelID++;
-      tetheredModel = deviceState()->tether->getOrCreateTetheredModel(uniqueModelID);
+      barneyModel = bnModelCreate(deviceState()->tether->context,
+                                  deviceState()->slot);
     }
 
     World::~World()
@@ -43,7 +43,10 @@ namespace BARNEY_NS {
         }
       }
 
-      tetheredModel = {};
+      if (barneyModel) {
+        bnRelease(barneyModel);
+        barneyModel = 0;
+      }
     }
 
     bool World::getProperty(const std::string_view &name,
@@ -60,7 +63,8 @@ namespace BARNEY_NS {
         box3 bounds;
         bounds.invalidate();
         std::for_each(m_instances.begin(), m_instances.end(), [&](auto *inst) {
-          bounds.insert(inst->bounds());
+          if (inst && inst->isValid())
+            bounds.insert(inst->bounds());
         });
         std::memcpy(ptr, &bounds, sizeof(bounds));
         return true;
@@ -132,7 +136,9 @@ namespace BARNEY_NS {
         std::for_each(m_instanceData->handlesBegin(),
                       m_instanceData->handlesEnd(),
                       [&](auto *o) {
-                        if (o && o->isValid())
+                        // Keep invalid instances so a later transform edit
+                        // can make them renderable without replacing the array.
+                        if (o)
                           m_instances.push_back((Instance *)o);
                       });
       }
@@ -151,12 +157,11 @@ namespace BARNEY_NS {
     BNModel World::makeCurrent()
     {
       buildBarneyModel();
-      return tetheredModel->model;
+      return barneyModel;
     }
 
     void World::uploadInstanceAttributes(const InstanceAttributes &attributes)
     {
-      auto barneyModel = tetheredModel->model;
       int  slot    = deviceState()->slot;
       auto context = deviceState()->tether->context;
 
@@ -172,7 +177,7 @@ namespace BARNEY_NS {
 
       for (int i = 0; i < Instance::Attributes::count; i++) {
         std::string attribName = std::string("attribute") + std::to_string(i);
-        bnSetInstanceAttributes(barneyModel, slot,
+        bnSetInstanceAttributes(barneyModel,
                                 attribName.c_str(), m_attributesData[i]);
       }
     }
@@ -239,8 +244,6 @@ namespace BARNEY_NS {
 
     void World::fullRebuild()
     {
-      auto barneyModel = tetheredModel->model;
-      int  slot    = deviceState()->slot;
 
       std::vector<BNGroup>     barneyGroups;
       std::vector<BNTransform> barneyTransforms;
@@ -253,7 +256,7 @@ namespace BARNEY_NS {
       std::map<const Group *, BNGroup> groupDedup;
 
       for (auto inst : m_instances) {
-        if (!inst) continue;
+        if (!inst || !inst->isValid()) continue;
         const Group *ag = inst->group();
         if (!ag) continue;
 
@@ -275,7 +278,7 @@ namespace BARNEY_NS {
       }
 
       assert(barneyModel);
-      bnSetInstances(barneyModel, slot,
+      bnSetInstances(barneyModel,
                      barneyGroups.data(), barneyTransforms.data(),
                      (int)barneyGroups.size());
 
@@ -284,13 +287,11 @@ namespace BARNEY_NS {
 
       uploadInstanceAttributes(attributes);
       uploadMotionDeltas();
-      bnBuild(barneyModel, slot);
+      bnBuild(barneyModel);
     }
 
     void World::transformOnlyUpdate()
     {
-      auto barneyModel = tetheredModel->model;
-      int  slot    = deviceState()->slot;
 
       std::vector<BNTransform> barneyTransforms;
       InstanceAttributes attributes;
@@ -299,8 +300,7 @@ namespace BARNEY_NS {
         a.clear();
 
       for (auto inst : m_instances) {
-        if (!inst) continue;
-        if (!inst->group()) continue;
+        if (!inst || !inst->isValid()) continue;
 
         const size_t count = inst->numTransforms();
         for (size_t k = 0; k < count; k++) {
@@ -313,7 +313,7 @@ namespace BARNEY_NS {
 
       assert(barneyModel);
       uploadInstanceAttributes(attributes);
-      bnUpdateInstanceTransforms(barneyModel, slot,
+      bnUpdateInstanceTransforms(barneyModel,
                                  barneyTransforms.data(),
                                  (int)barneyTransforms.size());
       uploadMotionDeltas();
@@ -323,26 +323,24 @@ namespace BARNEY_NS {
     {
       bool anyMotion = false;
       for (auto inst : m_instances) {
-        if (inst && inst->group() && inst->hasMotionTransform()) {
+        if (inst && inst->isValid() && inst->hasMotionTransform()) {
           anyMotion = true;
           break;
         }
       }
-      auto barneyModel = tetheredModel->model;
-      int  slot        = deviceState()->slot;
       if (!anyMotion) {
-        bnSetInstanceMotionDeltas(barneyModel, slot, nullptr, 0);
+        bnSetInstanceMotionDeltas(barneyModel, nullptr, 0);
         return;
       }
       std::vector<BNTransform> deltas;
       deltas.reserve(countTransforms());
       for (auto inst : m_instances) {
-        if (!inst || !inst->group()) continue;
+        if (!inst || !inst->isValid()) continue;
         BNTransform bt;
         inst->writeMotionDelta(&bt);
         deltas.insert(deltas.end(), inst->numTransforms(), bt);
       }
-      bnSetInstanceMotionDeltas(barneyModel, slot,
+      bnSetInstanceMotionDeltas(barneyModel,
                                 deltas.data(),
                                 (int)deltas.size());
     }

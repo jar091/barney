@@ -11,8 +11,6 @@
 namespace BARNEY_NS {
   namespace native {
     
-    struct ModelSlot;
-  
     struct Light : public Object {
       typedef std::shared_ptr<Light> SP;
 
@@ -29,12 +27,17 @@ namespace BARNEY_NS {
         vec3f radiance;
         /*! distance to this light sample */
         float distance;
-        /*! pdf of sample that was chosen */
+        // Conditional solid-angle density (zero for discrete directions).
         float pdf = 0.f;
+        // Estimator denominator is selectionProbability * pdf for continuous
+        // directions, or selectionProbability alone for delta directions.
+        float selectionProbability = 0.f;
+        bool delta = false;
+        bool environment = false;
       };
   
     
-      Light(Context *context, const DevGroup::SP &devices);
+      Light(Device *device);//Context *context, const DevGroup::SP &devices);
 
       std::string toString() const override { return "Light<>"; }
 
@@ -45,12 +48,13 @@ namespace BARNEY_NS {
       /*! @} */
       // ------------------------------------------------------------------
     
-      static Light::SP create(Context *context,
-                              const DevGroup::SP &devices,
+      static Light::SP create(Device *device,
+                              // Context *context,
+                              // const DevGroup::SP &devices,
                               const std::string &name);
 
       vec3f color = vec3f(1.f);
-      DevGroup::SP const devices;
+      // DevGroup::SP const devices;
     };
 
   }

@@ -58,13 +58,14 @@ namespace BARNEY_NS {
 
       helium::ChangeObserverPtr<SpatialField> m_field;
       const SpatialField *m_boundField{nullptr};
+      BNScalarField m_boundNativeField{nullptr};
 
       box3 m_bounds;
       box1 m_valueRange{0.f, 1.f};
       float m_unitDistance{1.f};
       float m_densityScale{1.f};
-      float m_anisotropy{0.6f};
-      float m_scatteringAlbedo{0.9f};
+      float m_anisotropy{0.0f};
+      float m_scatteringAlbedo{1.0f};
       std::vector<math::float4> m_rgbaMap;
     };
 
